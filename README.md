@@ -15,15 +15,17 @@ Needs `bash`, `clang` and `llvm-link` (`ld.lld` is used when installed).
 
 ```sh
 make              # build ./bashful
+sudo make install # install to /usr/local (PREFIX=... and DESTDIR=... are supported)
+sudo make uninstall
 ```
 
 ## Usage
 
 ```sh
-./bashful main.sh -o main    # compile
-./bashful main.sh [args...]  # compile and run
-./bashful -c 'echo hi'       # compile and run a command
-./bashful                    # interactive shell
+bashful main.sh -o main    # compile
+bashful main.sh [args...]  # compile and run
+bashful -c 'echo hi'       # compile and run a command
+bashful                    # interactive shell
 ```
 
 | Option | |

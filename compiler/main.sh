@@ -2,22 +2,22 @@
 # RUNTIME_DIR and OPT are set by the build (see the Makefile).
 
 usage() {
-	printf '%s\n' "usage: bashful [options] script.sh [args...]   compile and run the script" \
-		"       bashful [options] script.sh -o FILE     compile to an executable" \
-		"       bashful [-i] [args...]                  interactive shell (like bash -i)" \
-		"  -o, --output FILE   output file" \
-		"  -r, --run           compile and run (the default without -o or --emit-*)" \
-		"  -c, --command STR   compile and run STR" \
-		"  -i, --interactive   interactive shell: every command is compiled and run natively; reads" \
-		"                      /etc/bash.bashrc, ~/.bashrc and ~/.bashfulrc like bash -i reads its startup files" \
-		"  --norc              interactive shell without the startup files" \
-		"  --emit-ir           write LLVM IR" \
-		"  --emit-bc           write LLVM bitcode" \
-		"  --strict            fail instead of falling back to embedded bash for unsupported features" \
-		"  --no-embed          run external commands (cat, grep, sort, ...) with the programs installed on the" \
-		"                      system instead of the copies built into the executable" \
-		"  -q, --quiet         no fallback note" \
-		"  -h, --help          show this help"
+	printf '%s\n' "usage: bashful main.sh -o main    compile" \
+		"       bashful main.sh [args...]  compile and run" \
+		"       bashful -c 'echo hi' a      compile and run a command" \
+		"       bashful                    interactive shell" \
+		"" \
+		"options:" \
+		"  -o, --output FILE     write the executable to FILE" \
+		"  -r, --run             compile and run, passing the remaining arguments to the script" \
+		"  -c, --command STR     compile and run STR" \
+		"  -i, --interactive     interactive shell" \
+		"  --norc                interactive shell without /etc/bash.bashrc, ~/.bashrc and ~/.bashfulrc" \
+		"  --emit-ir, --emit-bc  write LLVM IR / bitcode instead of an executable" \
+		"  --strict              fail on unsupported features instead of falling back to bash" \
+		"  --no-embed            run cat, grep, sort, ... from the system instead of the built-in copies" \
+		"  -q, --quiet           no note when falling back to bash" \
+		"  -h, --help            show this help"
 }
 slurp() {   # path -> SRC
 	SRC=
@@ -58,7 +58,7 @@ rt_cached() {
 	for f in "$RUNTIME_DIR"/*; do
 		case $f in *.c | *.h | *.def) list+=" ${f##*/}" ;; esac
 	done
-	shash "$RUNTIME_DIR"$'\1'"$OPT"$'\1'import-sh4$'\1'"$list"
+	shash "$RUNTIME_DIR"$'\1'"$OPT"$'\1'import-sh5$'\1'"$list"
 	ptr=$base/last-$R
 	if [[ -r $ptr ]] && IFS= read -r dir < "$ptr" && [[ -r $dir/ok && -r $dir/w/list ]] && IFS= read -r x < "$dir/w/list" && [[ $x == "$list" ]]; then
 		ok=1
@@ -75,7 +75,7 @@ rt_cached() {
 	mkdir "$wtmp" || return 1
 	for f in $list; do cp -p "$RUNTIME_DIR/$f" "$wtmp/" || { rm -rf "$wtmp"; return 1; }; done
 	printf '%s\n' "$list" > "$wtmp/list"
-	content=$RUNTIME_DIR$'\1'$OPT$'\1'import-sh4
+	content=$RUNTIME_DIR$'\1'$OPT$'\1'import-sh5
 	for f in $list; do
 		x=
 		IFS= read -r -d '' x < "$wtmp/$f"
@@ -95,7 +95,7 @@ rt_cached() {
 		mkdir -p "$tmpdir" || { rm -rf "$wtmp"; return 1; }
 		if ! rt_compile_all "-emit-llvm $OPT" "$tmpdir" bc || ! llvm-link -S "${RTOBJS[@]}" -o "$tmpdir/rt.ll" ||
 			! rtl_build "$tmpdir/rt.ll" "$tmpdir/rt_prom.ll" "$tmpdir/rt_inl.ll" "$tmpdir/imp" ||
-			! clang -c $OPT -w -x ir -Xclang -disable-llvm-optzns "$tmpdir/rt_prom.ll" -o "$tmpdir/rt.o"; then
+			! clang -c $OPT -w -ffunction-sections -fdata-sections -x ir -Xclang -disable-llvm-optzns "$tmpdir/rt_prom.ll" -o "$tmpdir/rt.o"; then
 			rm -rf "$tmpdir" "$wtmp"
 			return 1
 		fi
@@ -149,6 +149,9 @@ have_lld() {   # ld.lld somewhere in PATH
 	done
 	return 1
 }
+# the runtime is built with one section per function/object: the link drops whatever the script cannot reach
+# (most scripts use few of the embedded tools), and strips the symbol table
+LDGC='-Wl,--gc-sections -s'
 # compile SRC (named $1 in messages) into $2: an executable (MODE 0), LLVM IR (1) or bitcode (2); "-" with
 # MODE 1 leaves the IR in TMP_OUT for the caller to print.  BF_EPILOGUE/BF_PROLOGUE: bash code put around SRC
 # when it has to run on the bash fallback (interactive mode).
@@ -177,6 +180,7 @@ build_exe() {   # srcname final
 	if [[ -n $objs ]]; then   # fast path: optimize the script (+ inlinable runtime helpers), link the cached native runtime
 		lld=
 		have_lld && lld=-fuse-ld=lld
+		lld+=" $LDGC"
 		# the executable cache is per runtime, so the script's own IR is a complete key: what the importer adds
 		# depends on nothing else, and a cache hit skips it
 		x=
@@ -214,7 +218,7 @@ build_exe() {   # srcname final
 		rm -rf "$tmp_ll" "$tmp_dir"
 		((rc)) && die "could not link the embedded runtime (need llvm-link in PATH)"
 		if ((MODE == 0)); then
-			clang -O2 -w "$TMP_OUT" -o "$final"
+			clang -O2 -w -ffunction-sections -fdata-sections $LDGC "$TMP_OUT" -o "$final"
 			rc=$?
 			rm -f "$TMP_OUT"
 			((rc)) && die "clang failed to build the executable"
